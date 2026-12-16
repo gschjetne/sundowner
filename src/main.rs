@@ -1,10 +1,11 @@
 #![forbid(unsafe_code)]
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 use std::sync::Arc;
+use std::time::{Duration, SystemTime};
 use sundowner::config::{self, Config};
 use sundowner::fonts::{Fonts, FONT_LICENSES};
 use sundowner::Options;
@@ -39,7 +40,11 @@ OPTIONS:
                             inside the input file's directory)
         --filters <FILE>    Commands that turn code blocks into images, such as
                             Mermaid diagrams, by language (see the README)
-    -q, --quiet             Do not print warnings
+    -w, --watch             Convert the inputs, then again whenever they or the
+                            files they use (images, .sundowner and its fonts,
+                            the filters file) change, until interrupted
+    -q, --quiet             Do not print warnings (or, with --watch, the PDFs
+                            written)
         --licenses          Show the licenses of sundowner, its bundled fonts
                             and the Unicode data it includes
     -h, --help              Show this help
@@ -83,7 +88,11 @@ struct Args {
     justify: Option<bool>,
     lang: Option<String>,
     images: bool,
-    filters: sundowner::filter::Filters,
+    /// The filters, or why the file that gives them cannot be read (when
+    /// it changes, with --watch).
+    filters: Result<sundowner::filter::Filters, String>,
+    filters_file: Option<PathBuf>,
+    watch: bool,
     quiet: bool,
 }
 
@@ -121,7 +130,9 @@ fn parse_args() -> Result<Option<Args>, String> {
         justify: None,
         lang: None,
         images: true,
-        filters: Default::default(),
+        filters: Ok(Default::default()),
+        filters_file: None,
+        watch: false,
         quiet: false,
     };
     let mut it = std::env::args_os().skip(1);
@@ -178,7 +189,12 @@ fn parse_args() -> Result<Option<Args>, String> {
             "--no-justify" => a.justify = Some(false),
             "-l" | "--lang" => a.lang = Some(config::parse_lang("--lang", &value()?)?),
             "--no-images" => a.images = false,
-            "--filters" => a.filters = sundowner::filter::load(Path::new(&value()?))?,
+            "--filters" => {
+                let path = PathBuf::from(value()?);
+                a.filters = Ok(sundowner::filter::load(&path)?);
+                a.filters_file = Some(path);
+            }
+            "-w" | "--watch" => a.watch = true,
             "-q" | "--quiet" => a.quiet = true,
             _ => return Err(format!("unknown option '{arg}' (see --help)")),
         }
@@ -189,25 +205,46 @@ fn parse_args() -> Result<Option<Args>, String> {
     if a.output.is_some() && a.inputs.len() > 1 {
         return Err("--output can only be used with a single input".into());
     }
+    if a.watch && a.inputs.iter().any(|i| i == "-") {
+        return Err("--watch needs input files: it cannot watch standard input".into());
+    }
+    if a.watch && a.output.as_deref() == Some("-") {
+        return Err("--watch cannot write to standard output".into());
+    }
     Ok(Some(a))
 }
 
-/// Loaded configurations and their fonts, keyed by config file (None = no
-/// config), so fonts are parsed once per run.
-type ConfigCache = HashMap<Option<PathBuf>, Result<(Config, Arc<Fonts>), String>>;
+/// A configuration and its fonts, loaded, or why they could not be.
+struct Loaded {
+    result: Result<(Config, Arc<Fonts>), String>,
+    /// The font files the configuration names (for --watch).
+    fonts: Vec<PathBuf>,
+}
 
-fn load_config(
-    path: Option<PathBuf>,
-    cache: &mut ConfigCache,
-    quiet: bool,
-) -> Result<(Config, Arc<Fonts>), String> {
-    cache
-        .entry(path.clone())
-        .or_insert_with(|| match &path {
-            None => Ok((Config::default(), Fonts::builtin())),
-            Some(p) => {
-                let cfg = config::load(p)?;
-                let fonts = Fonts::load(&cfg.fonts).map_err(|e| format!("{}: {e}", p.display()))?;
+/// Loaded configurations, keyed by config file (None = no config), so fonts
+/// are parsed once per run.
+type ConfigCache = HashMap<Option<PathBuf>, Loaded>;
+
+fn load_config(path: Option<PathBuf>, cache: &mut ConfigCache, quiet: bool) -> &Loaded {
+    cache.entry(path).or_insert_with_key(|path| {
+        let Some(p) = path else {
+            return Loaded {
+                result: Ok((Config::default(), Fonts::builtin())),
+                fonts: Vec::new(),
+            };
+        };
+        let cfg = match config::load(p) {
+            Ok(cfg) => cfg,
+            Err(e) => {
+                return Loaded {
+                    result: Err(e),
+                    fonts: Vec::new(),
+                }
+            }
+        };
+        let font_files = cfg.fonts.files().into_iter().map(Path::to_path_buf).collect();
+        let result = match Fonts::load(&cfg.fonts) {
+            Ok(fonts) => {
                 if !quiet {
                     for w in &fonts.warnings {
                         eprintln!("sundowner: warning: {w}");
@@ -215,11 +252,22 @@ fn load_config(
                 }
                 Ok((cfg, Arc::new(fonts)))
             }
-        })
-        .clone()
+            Err(e) => Err(format!("{}: {e}", p.display())),
+        };
+        Loaded {
+            result,
+            fonts: font_files,
+        }
+    })
 }
 
-fn build_options(args: &Args, cfg: &Config, fonts: Arc<Fonts>, base_dir: Option<PathBuf>) -> Options {
+fn build_options(
+    args: &Args,
+    cfg: &Config,
+    fonts: Arc<Fonts>,
+    filters: &sundowner::filter::Filters,
+    base_dir: Option<PathBuf>,
+) -> Options {
     let mut o = Options {
         fonts,
         ..Options::default()
@@ -241,7 +289,7 @@ fn build_options(args: &Args, cfg: &Config, fonts: Arc<Fonts>, base_dir: Option<
     o.default_lang = cfg.lang.clone();
     o.title = args.title.clone();
     o.base_dir = if args.images { base_dir } else { None };
-    o.filters = args.filters.clone();
+    o.filters = filters.clone();
     // Keep a sensible text column no matter what margin and paper were chosen.
     let max_margin = (o.page_width.min(o.page_height) - 12.0 * o.font_size) / 2.0;
     o.margin = o.margin.min(max_margin.max(0.0));
@@ -282,7 +330,16 @@ fn write_atomic(path: &Path, data: &[u8]) -> std::io::Result<()> {
     }
 }
 
-fn convert_one(input: &str, args: &Args, cache: &mut ConfigCache) -> Result<(), String> {
+/// Convert one input, and return where the PDF went. `files` gets the files
+/// the PDF is made from, as far as they are known, even if it fails: the
+/// input, the configuration files that apply or would if they existed, the
+/// fonts they name and the images the document refers to (for --watch).
+fn convert_one(
+    input: &str,
+    args: &Args,
+    cache: &mut ConfigCache,
+    files: &mut Vec<PathBuf>,
+) -> Result<String, String> {
     let (source, base_dir, default_out) = if input == "-" {
         let mut buf = Vec::new();
         std::io::stdin()
@@ -292,6 +349,7 @@ fn convert_one(input: &str, args: &Args, cache: &mut ConfigCache) -> Result<(), 
         (buf, std::env::current_dir().ok(), None)
     } else {
         let path = PathBuf::from(input);
+        files.push(path.clone());
         let buf = std::fs::read(&path).map_err(|e| format!("{input}: {e}"))?;
         let dir = path
             .parent()
@@ -309,11 +367,22 @@ fn convert_one(input: &str, args: &Args, cache: &mut ConfigCache) -> Result<(), 
 
     let config_path = match &args.config {
         ConfigChoice::Ignore => None,
-        ConfigChoice::File(p) => Some(p.clone()),
-        ConfigChoice::Nearest => base_dir.as_deref().and_then(config::find),
+        ConfigChoice::File(p) => {
+            files.push(p.clone());
+            Some(p.clone())
+        }
+        ConfigChoice::Nearest => {
+            let candidates = base_dir.as_deref().map(config::candidates).unwrap_or_default();
+            let found = candidates.last().filter(|p| p.is_file()).cloned();
+            files.extend(candidates);
+            found
+        }
     };
-    let (cfg, fonts) = load_config(config_path, cache, args.quiet)?;
-    let options = build_options(args, &cfg, fonts, base_dir);
+    let loaded = load_config(config_path, cache, args.quiet);
+    files.extend(loaded.fonts.iter().cloned());
+    let (cfg, fonts) = loaded.result.clone()?;
+    let filters = args.filters.as_ref().map_err(Clone::clone)?;
+    let options = build_options(args, &cfg, fonts, filters, base_dir);
 
     let converted = match std::panic::catch_unwind(|| sundowner::convert(&text, &options)) {
         Ok(c) => c,
@@ -323,6 +392,7 @@ fn convert_one(input: &str, args: &Args, cache: &mut ConfigCache) -> Result<(), 
             ))
         }
     };
+    files.extend(converted.files.iter().cloned());
     if !args.quiet {
         for w in &converted.warnings {
             eprintln!("sundowner: warning: {input}: {w}");
@@ -339,12 +409,157 @@ fn convert_one(input: &str, args: &Args, cache: &mut ConfigCache) -> Result<(), 
         stdout
             .write_all(&converted.pdf)
             .and_then(|_| stdout.flush())
-            .map_err(|e| format!("writing stdout: {e}"))
+            .map_err(|e| format!("writing stdout: {e}"))?;
     } else {
         if Path::new(&out) == Path::new(input) {
             return Err(format!("{input}: refusing to overwrite the input file"));
         }
-        write_atomic(Path::new(&out), &converted.pdf).map_err(|e| format!("{out}: {e}"))
+        write_atomic(Path::new(&out), &converted.pdf).map_err(|e| format!("{out}: {e}"))?;
+    }
+    Ok(out)
+}
+
+/// How often --watch looks at the files.
+const POLL: Duration = Duration::from_millis(250);
+/// How long files must stay as they are before --watch converts again, so
+/// that it does not read a file that an editor is still writing; and how
+/// many times it waits that long for them, at most.
+const SETTLE: Duration = Duration::from_millis(100);
+const SETTLE_TRIES: usize = 10;
+
+/// What --watch knows of a file: when it was last modified and its size, or
+/// nothing if there is no such file (or it cannot be read).
+type Stamp = Option<(SystemTime, u64)>;
+
+fn stamp(path: &Path) -> Stamp {
+    let meta = std::fs::metadata(path).ok()?;
+    Some((meta.modified().unwrap_or(SystemTime::UNIX_EPOCH), meta.len()))
+}
+
+/// An input, for --watch, with the files its PDF was last made from and
+/// their stamps from just before.
+struct Watched {
+    input: String,
+    files: Vec<(PathBuf, Stamp)>,
+}
+
+/// Convert an input, for --watch, and note the files its PDF is made from.
+/// `before` has the stamps of files from before they were read; other files
+/// are stamped after.
+fn rebuild(doc: &mut Watched, args: &Args, cache: &mut ConfigCache, before: &HashMap<PathBuf, Stamp>) {
+    let mut files = Vec::new();
+    let result = convert_one(&doc.input, args, cache, &mut files);
+    doc.files = files
+        .into_iter()
+        .map(|p| {
+            let s = before.get(&p).copied().unwrap_or_else(|| stamp(&p));
+            (p, s)
+        })
+        .collect();
+    match result {
+        Ok(out) if !args.quiet => eprintln!("sundowner: wrote {out}"),
+        Ok(_) => {}
+        Err(e) => eprintln!("sundowner: {e}"),
+    }
+}
+
+/// Convert the inputs, then again whenever a file one was made from
+/// changes, until the process is interrupted.
+///
+/// sundowner uses neither dependencies nor unsafe code, so it cannot use the
+/// file notifications of the operating system (inotify, kqueue, FSEvents,
+/// ReadDirectoryChangesW). It polls instead: it looks at the modification
+/// time and size of each file a few times a second, which costs next to
+/// nothing for the few files a document is made from.
+fn watch(mut args: Args) -> ! {
+    let mut cache = ConfigCache::new();
+    let mut docs: Vec<Watched> = args
+        .inputs
+        .iter()
+        .map(|i| Watched {
+            input: i.clone(),
+            files: Vec::new(),
+        })
+        .collect();
+    let filters_file = args.filters_file.clone();
+    let mut filters_stamp = filters_file.as_deref().map(stamp);
+    let before = args
+        .inputs
+        .iter()
+        .map(|i| (PathBuf::from(i), stamp(Path::new(i))))
+        .collect();
+    for doc in &mut docs {
+        rebuild(doc, &args, &mut cache, &before);
+    }
+    if !args.quiet {
+        eprintln!("sundowner: watching for changes (press Ctrl-C to stop)");
+    }
+    // The stamps of every watched file now.
+    let look = |docs: &[Watched]| -> HashMap<PathBuf, Stamp> {
+        let mut now = HashMap::new();
+        for p in docs
+            .iter()
+            .flat_map(|d| d.files.iter().map(|(p, _)| p))
+            .chain(&filters_file)
+        {
+            if !now.contains_key(p) {
+                now.insert(p.clone(), stamp(p));
+            }
+        }
+        now
+    };
+    loop {
+        std::thread::sleep(POLL);
+        let mut now = look(&docs);
+        let differs = |(p, s): &(PathBuf, Stamp), now: &HashMap<PathBuf, Stamp>| now.get(p) != Some(s);
+        let filters_changed = |now: &HashMap<PathBuf, Stamp>| {
+            filters_file
+                .as_ref()
+                .is_some_and(|p| now.get(p) != filters_stamp.as_ref())
+        };
+        if !filters_changed(&now) && !docs.iter().flat_map(|d| &d.files).any(|f| differs(f, &now)) {
+            continue;
+        }
+        for _ in 0..SETTLE_TRIES {
+            std::thread::sleep(SETTLE);
+            let again = look(&docs);
+            if again == now {
+                break;
+            }
+            now = again;
+        }
+
+        // A new filters file is for every input.
+        let all = filters_changed(&now);
+        if let Some(p) = filters_file.as_ref().filter(|_| all) {
+            filters_stamp = now.get(p).copied();
+            args.filters = sundowner::filter::load(p);
+        }
+        // Configurations are loaded again if they or their fonts changed,
+        // or no input uses them now (they may change unwatched).
+        let used: HashSet<&Path> = docs
+            .iter()
+            .flat_map(|d| &d.files)
+            .map(|(p, _)| p.as_path())
+            .collect();
+        let changed: HashSet<&Path> = docs
+            .iter()
+            .flat_map(|d| &d.files)
+            .filter(|f| differs(f, &now))
+            .map(|(p, _)| p.as_path())
+            .collect();
+        cache.retain(|path, loaded| {
+            path.as_deref().is_none_or(|p| used.contains(p))
+                && !path
+                    .iter()
+                    .chain(&loaded.fonts)
+                    .any(|p| changed.contains(p.as_path()))
+        });
+        for doc in &mut docs {
+            if all || doc.files.iter().any(|f| differs(f, &now)) {
+                rebuild(doc, &args, &mut cache, &now);
+            }
+        }
     }
 }
 
@@ -362,10 +577,13 @@ fn main() -> ExitCode {
             return ExitCode::from(2);
         }
     };
+    if args.watch {
+        watch(args);
+    }
     let mut cache = ConfigCache::new();
     let mut failed = false;
     for input in &args.inputs {
-        if let Err(e) = convert_one(input, &args, &mut cache) {
+        if let Err(e) = convert_one(input, &args, &mut cache, &mut Vec::new()) {
             eprintln!("sundowner: {e}");
             failed = true;
         }

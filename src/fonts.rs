@@ -283,6 +283,20 @@ pub struct FontSpec {
     pub fallbacks: Vec<FamilySpec>,
 }
 
+impl FontSpec {
+    /// The font files it names.
+    pub fn files(&self) -> Vec<&std::path::Path> {
+        self.body
+            .iter()
+            .chain(&self.mono)
+            .chain(&self.fallbacks)
+            .flat_map(|f| [&f.regular, &f.bold, &f.italic, &f.bold_italic])
+            .flatten()
+            .map(|(path, _)| path.as_path())
+            .collect()
+    }
+}
+
 /// Largest font file that will be loaded.
 const MAX_FONT_FILE: u64 = 512 << 20;
 

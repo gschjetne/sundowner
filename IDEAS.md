@@ -159,3 +159,17 @@ Patterns for the main European languages, from hyph-utf8 (sizes of the
   their text searchable.
 - CMYK JPEGs in PDF/A: convert them to RGB (which means decoding the
   JPEG), or give them an ICC-based colour space.
+
+## Watching
+
+- Keep what filters made between conversions with `--watch`, keyed by
+  command and code, so that editing a document with many diagrams runs
+  only the code blocks that changed. A filter may read other files (a
+  Mermaid theme, say), so these could be named in the filters file and
+  watched too, or the kept images dropped when the filters file changes.
+- Notice new Markdown files: given a directory, convert the Markdown
+  files in it, and any that appear.
+- Hear of changes from the operating system (inotify, FSEvents,
+  ReadDirectoryChangesW) instead of polling. That needs system calls the
+  standard library does not offer, so unsafe code or a dependency; polling
+  the few files a document is made from costs next to nothing.

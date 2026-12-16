@@ -376,6 +376,9 @@ pub struct Output {
     pub marked: Vec<Vec<usize>>,
     /// The language of the text (a BCP 47 tag), if it is known.
     pub lang: Option<String>,
+    /// The image files the document refers to, whether or not they could
+    /// be read.
+    pub files: Vec<PathBuf>,
 }
 
 enum MarkerKind {
@@ -467,6 +470,8 @@ struct Layout<'a> {
     images: Vec<Image>,
     image_cache: HashMap<String, Option<usize>>,
     image_bytes: usize,
+    /// The image files the document refers to (see [`Output::files`]).
+    files: Vec<PathBuf>,
     /// Images that filters made from code blocks, and which of them have
     /// been loaded, as which of `images`.
     figures: &'a [Figure],
@@ -526,6 +531,7 @@ impl<'a> Layout<'a> {
             images: Vec::new(),
             image_cache: HashMap::new(),
             image_bytes: 0,
+            files: Vec::new(),
             figures: &[],
             figure_cache: HashMap::new(),
             headings: Vec::new(),
@@ -680,6 +686,7 @@ pub fn layout(doc: &Document, o: &Options) -> Output {
         marked: std::mem::take(&mut l.tags.marked),
         structure: l.tags.finish(),
         lang: known_lang,
+        files: l.files,
     }
 }
 
@@ -2901,8 +2908,11 @@ impl Layout<'_> {
         Ok(self.images.len() - 1)
     }
 
-    fn read_image(&self, src: &str) -> Result<Image, String> {
-        let base = self.o.base_dir.as_ref().ok_or("image loading is disabled")?;
+    fn read_image(&mut self, src: &str) -> Result<Image, String> {
+        let o = self.o;
+        let base = o.base_dir.as_ref().ok_or("image loading is disabled")?;
+        // Note the file even if it cannot be read, as it may appear later.
+        self.files.push(image_file(base, src)?);
         let path = confine(base, src)?;
         image::load(&image::read_file(&path)?)
     }
@@ -3875,6 +3885,21 @@ fn fallback_marks(
 /// under the document directory, so a Markdown file cannot pull arbitrary
 /// files such as `/etc/passwd` or `../../secret.png` into the PDF.
 fn confine(base: &Path, src: &str) -> Result<PathBuf, String> {
+    let file = image_file(base, src)?;
+    let base = base
+        .canonicalize()
+        .map_err(|e| format!("document directory: {e}"))?;
+    let full = file.canonicalize().map_err(|e| e.to_string())?;
+    if !full.starts_with(&base) {
+        return Err("image path resolves outside the document directory".into());
+    }
+    Ok(full)
+}
+
+/// The file an image's `src` names in `base`, if it is one an image may
+/// be loaded from: a relative path that stays in `base`, as far as its
+/// text shows (see [`confine`]). The file need not exist.
+fn image_file(base: &Path, src: &str) -> Result<PathBuf, String> {
     let lower = src.to_ascii_lowercase();
     if lower.starts_with("http://") || lower.starts_with("https://") {
         return Err("remote images are not supported".into());
@@ -3890,14 +3915,7 @@ fn confine(base: &Path, src: &str) -> Result<PathBuf, String> {
     if rel.as_os_str().is_empty() || escapes {
         return Err("image path must be relative and inside the document directory".into());
     }
-    let base = base
-        .canonicalize()
-        .map_err(|e| format!("document directory: {e}"))?;
-    let full = base.join(rel).canonicalize().map_err(|e| e.to_string())?;
-    if !full.starts_with(&base) {
-        return Err("image path resolves outside the document directory".into());
-    }
-    Ok(full)
+    Ok(base.join(rel))
 }
 
 fn placeholder(alt: &str, src: &str) -> Inline {

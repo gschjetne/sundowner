@@ -108,8 +108,26 @@ pub fn parse_paper(v: &str) -> Result<(f32, f32), String> {
 /// Find the configuration for a document: the nearest `.sundowner` file in
 /// `dir` or any of its parents.
 pub fn find(dir: &Path) -> Option<PathBuf> {
-    let dir = dir.canonicalize().ok()?;
-    dir.ancestors().map(|d| d.join(FILE_NAME)).find(|p| p.is_file())
+    candidates(dir).pop().filter(|p| p.is_file())
+}
+
+/// The places [`find`] looks for a document's configuration, nearest
+/// first, up to the one it finds (or all of them, if it finds none):
+/// creating, changing or removing any of these files changes it.
+pub fn candidates(dir: &Path) -> Vec<PathBuf> {
+    let Ok(dir) = dir.canonicalize() else {
+        return Vec::new();
+    };
+    let mut found = Vec::new();
+    for d in dir.ancestors() {
+        let p = d.join(FILE_NAME);
+        let done = p.is_file();
+        found.push(p);
+        if done {
+            break;
+        }
+    }
+    found
 }
 
 pub fn load(path: &Path) -> Result<Config, String> {
@@ -273,6 +291,31 @@ mod tests {
             c.fonts.fallbacks[0].regular,
             Some((PathBuf::from("/cfg/cjk.ttc"), 2))
         );
+    }
+
+    #[test]
+    fn finds_the_nearest_config() {
+        let root = std::env::temp_dir().join(format!("sundowner-config-{}", std::process::id()));
+        let deep = root.join("a/b");
+        std::fs::create_dir_all(&deep).unwrap();
+        let root = root.canonicalize().unwrap();
+        std::fs::write(root.join(FILE_NAME), "").unwrap();
+        // Looking from a/b: a/b and a have none, the root has one.
+        let found = candidates(&deep);
+        assert_eq!(
+            found,
+            [
+                root.join("a/b").join(FILE_NAME),
+                root.join("a").join(FILE_NAME),
+                root.join(FILE_NAME),
+            ]
+        );
+        assert_eq!(find(&deep), Some(root.join(FILE_NAME)));
+        // A closer one ends the search there.
+        std::fs::write(root.join("a").join(FILE_NAME), "").unwrap();
+        assert_eq!(candidates(&deep).len(), 2);
+        assert_eq!(find(&deep), Some(root.join("a").join(FILE_NAME)));
+        let _ = std::fs::remove_dir_all(&root);
     }
 
     #[test]
