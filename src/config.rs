@@ -10,7 +10,7 @@
 //! justify = true
 //! lang = en-US
 //!
-//! # Replace the bundled Alegreya for body text and headings
+//! # Replace the bundled Literata for body text and headings
 //! [body]
 //! regular = fonts/SourceSans3-Regular.ttf
 //! bold = fonts/SourceSans3-Bold.ttf

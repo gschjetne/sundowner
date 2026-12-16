@@ -3,11 +3,13 @@
 
 Sources are pinned to a google/fonts commit. Fonts published only as
 variable fonts are instantiated with fontTools at Regular (wght=400) and
-Bold (wght=700), and at their normal width where they have a width axis.
+Bold (wght=700), at their normal width where they have a width axis, and at
+the text optical size where they have an optical size axis.
 None of their licenses declares a Reserved Font Name, so these Modified
 Versions may keep their names; they remain under the OFL. Fonts published
-as static files are copied byte-for-byte. Noto Serif JP is also cut down
-to the Japanese kanji that Noto Serif TC lacks.
+as static files are copied byte-for-byte. Alegreya is cut down to the
+characters Literata lacks, and Noto Serif JP to the Japanese kanji that
+Noto Serif TC lacks.
 
 The fonts directly in fonts/ are the base set, built into every binary.
 fonts/silk/ holds the fonts of the `silk` tier (Hebrew, Arabic, Armenian,
@@ -35,7 +37,7 @@ def fetch(path):
         return r.read()
 
 
-def instance(src, weight, dest=None, width=None):
+def instance(src, weight, dest=None, width=None, opsz=None):
     # Keep the source timestamp so rebuilding gives identical files, and
     # always use fontTools' own table packer: with uharfbuzz installed it
     # would otherwise use HarfBuzz's, which lays out GSUB and GPOS
@@ -48,6 +50,8 @@ def instance(src, weight, dest=None, width=None):
     axes = {"wght": weight}
     if width is not None:
         axes["wdth"] = width
+    if opsz is not None:
+        axes["opsz"] = opsz
     static = instancer.instantiateVariableFont(font, axes, updateFontNames=True)
     static.recalcTimestamp = False
     if dest is None:
@@ -77,11 +81,38 @@ def jis_kanji():
     return kanji
 
 
-# Base set: Latin, Greek and Cyrillic.
-instance("alegreya/Alegreya%5Bwght%5D.ttf", 400, OUT / "Alegreya-Regular.ttf")
-instance("alegreya/Alegreya%5Bwght%5D.ttf", 700, OUT / "Alegreya-Bold.ttf")
-instance("alegreya/Alegreya-Italic%5Bwght%5D.ttf", 400, OUT / "Alegreya-Italic.ttf")
-instance("alegreya/Alegreya-Italic%5Bwght%5D.ttf", 700, OUT / "Alegreya-BoldItalic.ttf")
+def subset_to(font, unicodes, dest):
+    """Cut `font` down to `unicodes`, with fontTools' default layout
+    features, and save it."""
+    options = subset.Options()
+    options.name_IDs = ["*"]
+    options.name_languages = ["*"]
+    options.notdef_outline = True
+    options.recalc_timestamp = False
+    subsetter = subset.Subsetter(options)
+    subsetter.populate(unicodes=sorted(unicodes))
+    subsetter.subset(font)
+    font.save(dest)
+
+
+# Base set: Latin, Greek and Cyrillic. Literata at its text optical size
+# (opsz 12, its default), then Alegreya cut down to the characters Literata
+# lacks: the Cyrillic letters of Chuvash, Bashkir, Tajik, Udmurt, Mari,
+# Ossetian, Abkhaz and other languages of Russia, the Skolt Sami letters,
+# long s, the Greek combining marks and symbols (ϑ, ϕ, ϖ, ϰ), angle brackets
+# and arrows. That keeps them in a serif rather than in Cousine.
+for style, src, weight in [
+    ("Regular", "literata/Literata%5Bopsz,wght%5D.ttf", 400),
+    ("Bold", "literata/Literata%5Bopsz,wght%5D.ttf", 700),
+    ("Italic", "literata/Literata-Italic%5Bopsz,wght%5D.ttf", 400),
+    ("BoldItalic", "literata/Literata-Italic%5Bopsz,wght%5D.ttf", 700),
+]:
+    literata = instance(src, weight, opsz=12)
+    literata.save(OUT / f"Literata-{style}.ttf")
+    alegreya = instance(src.replace("literata/Literata", "alegreya/Alegreya").replace("opsz,", ""), weight)
+    lacks = set(alegreya.getBestCmap()) - set(literata.getBestCmap())
+    subset_to(alegreya, lacks, OUT / f"Alegreya-{style}.ttf")
+(OUT / "OFL-Literata.txt").write_bytes(fetch("literata/OFL.txt"))
 (OUT / "OFL-Alegreya.txt").write_bytes(fetch("alegreya/OFL.txt"))
 
 for style in ["Regular", "Bold", "Italic", "BoldItalic"]:
@@ -106,15 +137,7 @@ for family, src, width in [
 for style, weight in [("Regular", 400), ("Bold", 700)]:
     traditional = TTFont(SILK / f"NotoSerifTC-{style}.ttf").getBestCmap()
     font = instance("notoserifjp/NotoSerifJP%5Bwght%5D.ttf", weight)
-    options = subset.Options()
-    options.name_IDs = ["*"]
-    options.name_languages = ["*"]
-    options.notdef_outline = True
-    options.recalc_timestamp = False
-    subsetter = subset.Subsetter(options)
-    subsetter.populate(unicodes=sorted(jis_kanji() - set(traditional)))
-    subsetter.subset(font)
-    font.save(SILK / f"NotoSerifJP-{style}.ttf")
+    subset_to(font, jis_kanji() - set(traditional), SILK / f"NotoSerifJP-{style}.ttf")
 (SILK / "OFL-NotoSerifJP.txt").write_bytes(fetch("notoserifjp/OFL.txt"))
 
 for style in ["Regular", "Bold"]:

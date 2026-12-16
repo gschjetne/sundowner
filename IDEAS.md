@@ -107,9 +107,12 @@ Patterns for the main European languages, from hyph-utf8 (sizes of the
 
 - With the `lang` setting (see Justification and hyphenation), apply the
   font's `locl` lookups for that language: Urdu, Sindhi, Kashmiri and
-  Malay forms in Amiri; Serbian and Bashkir Cyrillic and Turkish, Catalan, Dutch,
-  Romanian and other Latin forms in Alegreya (such as Serbian italic
-  letters, the Catalan `l·l` and the Dutch `ij`).
+  Malay forms in Amiri; Turkish, Azerbaijani, Kazakh, Tatar, Crimean
+  Tatar, Catalan, Dutch, Romanian and Moldovan Latin forms in Literata
+  (such as the Catalan `l·l` and the Dutch `ij`). Literata has no
+  Serbian, Macedonian or Bulgarian Cyrillic forms (such as the Serbian
+  italic б, г, д, п and т); Alegreya has Serbian and Bashkir ones, but
+  only its fallback subset is bundled now.
 - Regional forms of Chinese characters: the silk build uses the
   traditional (Taiwan) forms of Noto Serif TC for everything, with only the
   kanji it lacks from Noto Serif JP. A Japanese, simplified Chinese or

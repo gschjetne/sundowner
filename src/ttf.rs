@@ -703,25 +703,25 @@ fn parse_cmap(cmap: &[u8], num_glyphs: u16) -> R<HashMap<u32, u16>> {
 mod tests {
     use super::*;
 
-    const ALEGREYA: &[u8] = include_bytes!("../fonts/Alegreya-Regular.ttf");
+    const LITERATA: &[u8] = include_bytes!("../fonts/Literata-Regular.ttf");
 
     #[test]
     fn parses_bundled_font() {
-        let f = Face::parse(Cow::Borrowed(ALEGREYA), 0).unwrap();
+        let f = Face::parse(Cow::Borrowed(LITERATA), 0).unwrap();
         assert!(f.glyph('A').is_some());
         assert!(f.glyph('Ж').is_some());
         assert!(f.glyph('中').is_none());
         assert!(f.advance(f.glyph('M').unwrap()) > f.advance(f.glyph('i').unwrap()));
-        assert!(f.postscript_name.starts_with("Alegreya"));
+        assert!(f.postscript_name.starts_with("Literata"));
         assert!(!f.italic && !f.no_subset);
     }
 
     #[test]
     fn subset_is_a_valid_smaller_font() {
-        let f = Face::parse(Cow::Borrowed(ALEGREYA), 0).unwrap();
+        let f = Face::parse(Cow::Borrowed(LITERATA), 0).unwrap();
         let used: BTreeSet<u16> = "Héllo".chars().filter_map(|c| f.glyph(c)).collect();
         let sub = f.subset(&used);
-        assert!(sub.len() < ALEGREYA.len() / 4, "{} bytes", sub.len());
+        assert!(sub.len() < LITERATA.len() / 4, "{} bytes", sub.len());
         assert_eq!(checksum(&sub), 0xB1B0_AFBA, "whole-font checksum must match");
         // Every used glyph's outline is carried over unchanged.
         for g in used {
@@ -736,12 +736,12 @@ mod tests {
 
     #[test]
     fn composite_components_are_kept() {
-        let f = Face::parse(Cow::Borrowed(ALEGREYA), 0).unwrap();
+        let f = Face::parse(Cow::Borrowed(LITERATA), 0).unwrap();
         let composite = "éÅñÖ"
             .chars()
             .filter_map(|c| f.glyph(c))
             .find(|&g| !f.components(g).is_empty());
-        let g = composite.expect("Alegreya has composite accented glyphs");
+        let g = composite.expect("Literata has composite accented glyphs");
         let sub = f.subset(&BTreeSet::from([g]));
         for part in f.components(g) {
             let outline = f.glyph_data(part);
@@ -751,14 +751,14 @@ mod tests {
 
     #[test]
     fn gpos_pair_kerning() {
-        let f = Face::parse(Cow::Borrowed(ALEGREYA), 0).unwrap();
+        let f = Face::parse(Cow::Borrowed(LITERATA), 0).unwrap();
         let k = |a: char, b: char| f.kern(f.glyph(a).unwrap(), f.glyph(b).unwrap());
-        // Reference values from fontTools for the class-based (format 2) subtable.
-        assert_eq!(k('A', 'V'), -42);
-        assert_eq!(k('T', 'o'), -60);
-        assert_eq!(k('L', 'T'), -40);
-        assert_eq!(k('Γ', 'α'), -60);
-        assert_eq!(k('Г', 'А'), -55);
+        // Reference values from HarfBuzz (kern on minus kern off).
+        assert_eq!(k('A', 'V'), -110);
+        assert_eq!(k('T', 'o'), -70);
+        assert_eq!(k('L', 'T'), -120);
+        assert_eq!(k('Γ', 'α'), -110);
+        assert_eq!(k('Г', 'А'), -90);
         assert_eq!(k('o', 'o'), 0);
         // A monospace font has no kerning.
         let mono = Face::parse(Cow::Borrowed(include_bytes!("../fonts/Cousine-Regular.ttf")), 0).unwrap();
@@ -767,7 +767,7 @@ mod tests {
 
     #[test]
     fn gsub_ligatures() {
-        let f = Face::parse(Cow::Borrowed(ALEGREYA), 0).unwrap();
+        let f = Face::parse(Cow::Borrowed(LITERATA), 0).unwrap();
         let shape = |s: &str| {
             let mut g: Vec<Glyph> = s
                 .chars()
@@ -786,17 +786,15 @@ mod tests {
         let fi = shape("fi");
         assert_eq!(fi.len(), 1);
         assert_ne!(fi[0].id, f.glyph('f').unwrap());
+        // Literata has an ffi ligature.
         let office = shape("office");
-        assert_eq!(
-            office.iter().map(|g| g.cluster).collect::<Vec<_>>(),
-            [0, 1, 2, 4, 5]
-        );
+        assert_eq!(office.iter().map(|g| g.cluster).collect::<Vec<_>>(), [0, 1, 4, 5]);
         assert_eq!(shape("xyz").len(), 3);
     }
 
     #[test]
     fn corrupt_gsub_never_panics() {
-        let f = Face::parse(Cow::Borrowed(ALEGREYA), 0).unwrap();
+        let f = Face::parse(Cow::Borrowed(LITERATA), 0).unwrap();
         let (gsub, _) = f.tables[b"GSUB"];
         let (gdef, gdef_len) = f.tables[b"GDEF"];
         let mut seed = 11u64;
@@ -807,7 +805,7 @@ mod tests {
             seed
         };
         for round in 0..200 {
-            let mut d = ALEGREYA.to_vec();
+            let mut d = LITERATA.to_vec();
             for _ in 0..8 {
                 let r = rand();
                 let i = if r % 4 == 0 {
@@ -873,7 +871,7 @@ mod tests {
         // and subsetting must fail cleanly or succeed, never panic.
         let mut seed = 3u64;
         for _ in 0..300 {
-            let mut d = ALEGREYA.to_vec();
+            let mut d = LITERATA.to_vec();
             for _ in 0..6 {
                 seed ^= seed << 13;
                 seed ^= seed >> 7;

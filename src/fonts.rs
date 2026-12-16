@@ -86,6 +86,10 @@ macro_rules! silk {
 macro_rules! bundled {
     ($($extra:expr),*) => {
         &[
+            base!("Literata-Regular.ttf"),
+            base!("Literata-Bold.ttf"),
+            base!("Literata-Italic.ttf"),
+            base!("Literata-BoldItalic.ttf"),
             base!("Alegreya-Regular.ttf"),
             base!("Alegreya-Bold.ttf"),
             base!("Alegreya-Italic.ttf"),
@@ -129,9 +133,10 @@ pub const BUNDLED: &[Bundled] = bundled!(
     silk!("Amiri-BoldItalic.ttf")
 );
 
-/// Number of bundled fonts in the base set (Alegreya and Cousine).
+/// Number of bundled fonts in the base set (Literata, the Alegreya
+/// fallback and Cousine).
 #[cfg(test)]
-const BASE_FONTS: usize = 8;
+const BASE_FONTS: usize = 12;
 
 /// A family of the tier: the start of its file names in [`BUNDLED`] (the
 /// files are `<name>-Regular.ttf`, `-Bold`, `-Italic` and `-BoldItalic`,
@@ -178,8 +183,13 @@ fn bundled_data(i: usize) -> &'static [u8] {
 /// License (shown by `sundowner --licenses`).
 pub const FONT_LICENSES: &[(&str, &str)] = &[
     (
-        "Alegreya (Regular, Bold, Italic, Bold Italic; static instances generated from the variable \
+        "Literata (Regular, Bold, Italic, Bold Italic; static instances generated from the variable \
          fonts, see fonts/build.py)",
+        include_str!("../fonts/OFL-Literata.txt"),
+    ),
+    (
+        "Alegreya (Regular, Bold, Italic, Bold Italic; static instances generated from the variable \
+         fonts, cut down to the characters Literata lacks, see fonts/build.py)",
         include_str!("../fonts/OFL-Alegreya.txt"),
     ),
     (
@@ -301,7 +311,7 @@ impl FontSpec {
 const MAX_FONT_FILE: u64 = 512 << 20;
 
 impl Fonts {
-    /// The bundled fonts only: Alegreya for text, Cousine for code.
+    /// The bundled fonts only: Literata for text, Cousine for code.
     pub fn builtin() -> Arc<Fonts> {
         static BUILTIN: OnceLock<Arc<Fonts>> = OnceLock::new();
         BUILTIN
@@ -311,12 +321,14 @@ impl Fonts {
 
     /// Load the configured fonts. The chains are:
     ///
-    /// - body: body family (default Alegreya), fallbacks, bundled families
+    /// - body: body family (default Literata), fallbacks, bundled families
     /// - code: code family (default Cousine), fallbacks, body family,
     ///   bundled families
     ///
-    /// The bundled families are Alegreya, the tier's Hebrew and Armenian
-    /// families, Cousine, and the tier's Arabic and CJK families.
+    /// The bundled families are Literata, Alegreya (cut down to the
+    /// characters Literata lacks, so they stay in a serif rather than
+    /// falling to Cousine), the tier's Hebrew and Armenian families,
+    /// Cousine, and the tier's Arabic and CJK families.
     ///
     /// The bundled fonts are always the final fallback.
     pub fn load(spec: &FontSpec) -> Result<Fonts, String> {
@@ -335,11 +347,17 @@ impl Fonts {
             italic: Some(2),
             bold_italic: Some(3),
         };
-        let mono = Family {
+        let serif_extra = Family {
             regular: 4,
             bold: Some(5),
             italic: Some(6),
             bold_italic: Some(7),
+        };
+        let mono = Family {
+            regular: 8,
+            bold: Some(9),
+            italic: Some(10),
+            bold_italic: Some(11),
         };
         let tier = |before_mono: bool| {
             let face = |name: &str, style: &str| {
@@ -403,7 +421,7 @@ impl Fonts {
             let mut out: Vec<Family> = Vec::new();
             let families = [first].into_iter().chain(fallbacks.iter().copied());
             for f in families
-                .chain([main_body, serif])
+                .chain([main_body, serif, serif_extra])
                 .chain(tier(true))
                 .chain([mono])
                 .chain(tier(false))
@@ -484,7 +502,7 @@ mod tests {
     fn builtin_chain() {
         let f = Fonts::builtin();
         let (face, _) = f.resolve('a', false, false, false).unwrap();
-        assert!(f.faces[face].postscript_name.contains("Alegreya"));
+        assert!(f.faces[face].postscript_name.contains("Literata"));
         let (face, _) = f.resolve('a', true, false, false).unwrap();
         assert!(f.faces[face].postscript_name.contains("Cousine"));
         let (face, _) = f.resolve('a', true, false, true).unwrap();
@@ -510,7 +528,7 @@ mod tests {
         // A fallback that covers Latin must not take over body text or code.
         let spec = FontSpec {
             fallbacks: vec![FamilySpec {
-                regular: bundled_path("Alegreya-Bold.ttf"),
+                regular: bundled_path("Literata-Bold.ttf"),
                 ..Default::default()
             }],
             ..Default::default()
@@ -521,18 +539,18 @@ mod tests {
         assert_eq!(
             f.resolve('x', false, false, false).unwrap().0,
             0,
-            "bundled Alegreya Regular"
+            "bundled Literata Regular"
         );
         assert_eq!(
             f.resolve('x', true, false, false).unwrap().0,
-            4,
+            8,
             "bundled Cousine"
         );
         assert_eq!(f.body[1].regular, user, "the fallback is next in line");
     }
 
     #[test]
-    fn user_body_family_replaces_alegreya() {
+    fn user_body_family_replaces_literata() {
         let spec = FontSpec {
             body: Some(FamilySpec {
                 regular: bundled_path("Cousine-Regular.ttf"),
@@ -548,14 +566,15 @@ mod tests {
             "no bold italic in the user family: its regular face, never a fake"
         );
         assert!(
-            f.body.iter().any(|fam| fam.regular == 4) && f.body.last().unwrap().regular < BUNDLED.len(),
+            f.body.iter().any(|fam| fam.regular == 8) && f.body.last().unwrap().regular < BUNDLED.len(),
             "bundled fonts remain the last fallbacks"
         );
     }
 
-    /// Every face of the base set must cover Latin (Basic, Latin-1 and Extended-A),
-    /// modern and polytonic Greek and Cyrillic, so no style or code falls
-    /// back to another font or to boxes.
+    /// Every face of Literata (with its Alegreya fallback) and of Cousine
+    /// must cover Latin (Basic, Latin-1 and Extended-A), modern and
+    /// polytonic Greek and Cyrillic, so no style or code falls back to
+    /// another family or to boxes.
     #[test]
     fn bundled_fonts_cover_latin_greek_cyrillic() {
         let f = Fonts::builtin();
@@ -583,9 +602,51 @@ mod tests {
         );
         assert_eq!(f.faces.len(), BUNDLED.len());
         for (i, b) in BUNDLED[..BASE_FONTS].iter().enumerate() {
+            if b.file.starts_with("Alegreya") {
+                continue;
+            }
+            // Literata's few gaps here (ſ, Ѐ and ѐ) are filled by the
+            // Alegreya face of the same style, four places after it.
             let face = &f.faces[i];
-            let missing: String = wanted.iter().filter(|&&c| face.glyph(c).is_none()).collect();
+            let filled = |c: char| b.file.starts_with("Literata") && f.faces[i + 4].glyph(c).is_some();
+            let missing: String = wanted
+                .iter()
+                .filter(|&&c| face.glyph(c).is_none() && !filled(c))
+                .collect();
             assert!(missing.is_empty(), "{} lacks {missing:?}", b.file);
+        }
+    }
+
+    /// The Alegreya fallback holds only characters Literata lacks, and body
+    /// text in each style takes them from it, in a serif, not from Cousine.
+    /// Among them are the Cyrillic letters of Chuvash, Bashkir, Tajik,
+    /// Udmurt, Mari and Ossetian, the Skolt Sami letters and long s.
+    #[test]
+    fn alegreya_fills_the_gaps_in_literata() {
+        let f = Fonts::builtin();
+        for (bold, italic, literata, alegreya) in [
+            (false, false, 0, 4),
+            (true, false, 1, 5),
+            (false, true, 2, 6),
+            (true, true, 3, 7),
+        ] {
+            assert!(f.faces[literata].postscript_name.contains("Literata"));
+            assert!(f.faces[alegreya].postscript_name.contains("Alegreya"));
+            let mut n = 0;
+            for c in (0x20..0x11000).filter_map(char::from_u32) {
+                let Some(gid) = f.faces[alegreya].glyph(c) else {
+                    continue;
+                };
+                n += 1;
+                assert!(f.faces[literata].glyph(c).is_none(), "Literata has {c:?} too");
+                assert_eq!(f.resolve(c, false, bold, italic), Some((alegreya, gid)), "{c:?}");
+            }
+            assert!(n > 100, "{n} characters");
+            for c in "ſӐӑҪҫӲӳҘҙҠҡӢӣӮӯҲҳҶҷӜӝӞӟӴӵӸӹӔӕǤǥǨǩƷʒǮǯϑϕϖϰ⟨⟩↔".chars()
+            {
+                let face = f.resolve(c, false, bold, italic).unwrap().0;
+                assert!(face == literata || face == alegreya, "{c:?} is not in a serif");
+            }
         }
     }
 
@@ -621,7 +682,7 @@ mod tests {
         // Symbols that Cousine has come from it, not from a CJK font.
         for c in ['─', '█', '≡', '♠'] {
             let (face, _) = f.resolve(c, false, false, false).unwrap();
-            assert_eq!(face, 4, "{c}");
+            assert_eq!(face, 8, "{c}");
         }
         let arabic: Vec<char> = chars(0x621..=0x63A)
             .into_iter()

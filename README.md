@@ -5,7 +5,7 @@ dependencies. It is written in safe Rust (`#![forbid(unsafe_code)]`) and uses
 only the standard library.
 
 Output is predictable: text is set in the bundled
-[Alegreya](https://github.com/huertatipografica/Alegreya) and code in
+[Literata](https://github.com/googlefonts/literata) and code in
 [Cousine](https://github.com/googlefonts/cousine), both embedded in every
 PDF.
 Fonts installed on the machine are never used, so the same input and
@@ -15,11 +15,11 @@ sundowner comes in two builds, which differ only in the fonts they bundle:
 
 | Build | Scripts | Size |
 |-------|---------|------|
-| **europa** (default) | Latin, Greek, Cyrillic: the alphabets on euro banknotes | 3.2 MB |
+| **europa** (default) | Latin, Greek, Cyrillic: the alphabets on euro banknotes | 3.3 MB |
 | **silk** (`--features silk`) | also Hebrew, Arabic, Armenian, Chinese, Japanese and Korean: the scripts along the Silk Road | 20 MB |
 
-The silk build adds fonts in the same humanist, broad-nib spirit as
-Alegreya, as far as each writing system has one:
+The silk build adds book serifs that sit well beside Literata, as far as
+each writing system has one:
 [Frank Ruhl Libre](https://github.com/fontef/frankruhllibre) for Hebrew
 (with [Noto Serif Hebrew](https://github.com/notofonts/hebrew) for
 cantillation marks, which Frank Ruhl Libre lacks),
@@ -116,7 +116,7 @@ pattern such as `*.md` would match them now.
 
 ## Fonts and configuration
 
-Alegreya and Cousine, in every style, cover Latin (including Central and
+Literata and Cousine, in every style, cover Latin (including Central and
 Eastern European), modern and polytonic Greek, and Cyrillic; a test enforces
 this, and one that every script of the silk build is set in its font in
 every style. To use other fonts, or to cover other scripts and emoji,
@@ -139,7 +139,7 @@ justify = true
 # only where all of them are, e.g. in the folder of an English book.
 # lang = en-US
 
-# Replace Alegreya for body text and headings, e.g. with a sans-serif
+# Replace Literata for body text and headings, e.g. with a sans-serif
 [body]
 regular = fonts/SourceSans3-Regular.ttf
 bold = fonts/SourceSans3-Bold.ttf
@@ -166,7 +166,9 @@ regular = fonts/NotoEmoji-Regular.ttf
 - **Character lookup.** For each character, sundowner uses the first font
   that has a glyph for it:
   - body text: `[body]`, then the `[fallback]` fonts, then the bundled fonts:
-    Alegreya, (silk: Frank Ruhl Libre, Noto Serif Hebrew, Noto Serif
+    Literata, Alegreya (only the characters Literata lacks, such as the
+    Cyrillic letters of Chuvash, Bashkir, Tajik and Udmurt, the Skolt Sami
+    letters and long s), (silk: Frank Ruhl Libre, Noto Serif Hebrew, Noto Serif
     Armenian), Cousine, (silk: Amiri, Noto Serif TC, Noto Serif JP,
     Gowun Batang)
   - code: `[mono]`, then the `[fallback]` fonts, then the body font, then
@@ -620,7 +622,7 @@ timeout = 60
 
   Fallbacks come before the bundled fonts, so all Chinese characters
   (and kana and full-width punctuation) are then set in Noto Serif SC,
-  in mainland China forms, while Latin text stays in Alegreya. Noto Serif
+  in mainland China forms, while Latin text stays in Literata. Noto Serif
   JP added the same way sets Japanese entirely in Japanese forms, and
   Noto Serif HK in Hong Kong ones. As `.sundowner` is looked up from each
   document's directory, a folder of simplified Chinese documents can have
@@ -652,7 +654,7 @@ hyphenation for more languages.
 ## Building
 
 ```sh
-# Fully static Linux binary (about 3.2 MB, most of it the bundled fonts)
+# Fully static Linux binary (about 3.3 MB, most of it the bundled fonts)
 rustup target add x86_64-unknown-linux-musl
 cargo build --release --target x86_64-unknown-linux-musl
 # -> target/x86_64-unknown-linux-musl/release/sundowner

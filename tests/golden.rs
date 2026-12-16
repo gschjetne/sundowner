@@ -60,9 +60,9 @@ const REGULAR: usize = 0;
 const BOLD: usize = 1;
 const ITALIC: usize = 2;
 const BOLD_ITALIC: usize = 3;
-const MONO: usize = 4;
-const MONO_ITALIC: usize = 6;
-const MONO_BOLD_ITALIC: usize = 7;
+const MONO: usize = 8;
+const MONO_ITALIC: usize = 10;
+const MONO_BOLD_ITALIC: usize = 11;
 
 fn find(hay: &[u8], from: usize, needle: &[u8]) -> Option<usize> {
     hay.get(from..)?
@@ -378,7 +378,7 @@ fn fonts_are_embedded_subsets_with_unicode_maps() {
     assert_eq!(text.matches("/FontFile2").count(), 3);
     assert_eq!(text.matches("/ToUnicode").count(), 3);
     assert!(!text.contains("/Type1"), "no base-14 fonts");
-    assert!(text.contains("+AlegreyaRoman-Regular") && text.contains("+Cousine-Regular"));
+    assert!(text.contains("+Literata-12pt") && text.contains("+Cousine-Regular"));
     // Same input, same bytes.
     assert_eq!(
         pdf,
@@ -390,9 +390,9 @@ fn fonts_are_embedded_subsets_with_unicode_maps() {
 fn kerning_is_applied_and_measured() {
     let out = render("AVATAR Tolstoy");
     let ops = String::from_utf8_lossy(&out.pages[0].ops);
-    // AVATAR kerns A-V (-42), V-A, A-T, T-A: shown with a TJ array.
+    // AVATAR kerns A-V (-110), V-A, A-T, T-A: shown with a TJ array.
     assert!(ops.contains("[<"), "{ops}");
-    assert!(ops.contains(">42<"), "A-V kerning of -42/1000 em: {ops}");
+    assert!(ops.contains(">110<"), "A-V kerning of -110/1000 em: {ops}");
     let r = runs(&out, 0);
     // The next word starts where the kerned word ends plus a space, so the
     // measured width includes the kerning.
@@ -451,14 +451,14 @@ fn lines(out: &Output) -> Vec<String> {
 
 #[test]
 fn ligatures_are_formed_and_map_back_to_text() {
-    let out = render("office fjord *fifty*");
+    let out = render("office fine *fifty*");
     let r = runs(&out, 0);
     // Runs map back to the original text through the ligature glyphs...
     assert_eq!(run(&r, "office").face, REGULAR);
-    assert_eq!(run(&r, "fjord").face, REGULAR);
+    assert_eq!(run(&r, "fine").face, REGULAR);
     assert_eq!(run(&r, "fifty").face, ITALIC);
     // ...which each stand for several characters.
-    for (face, lig) in [(REGULAR, "fi"), (REGULAR, "fj"), (ITALIC, "fi")] {
+    for (face, lig) in [(REGULAR, "ffi"), (REGULAR, "fi"), (ITALIC, "fi")] {
         assert!(
             out.used[face].values().any(|t| t == lig),
             "no {lig} ligature in {:?}",
@@ -486,7 +486,7 @@ fn lines_break_by_the_unicode_rules() {
     );
     // No break before closing punctuation, even after a space, nor after
     // an opening bracket.
-    for width in [40.0, 50.0, 60.0, 70.0, 80.0] {
+    for width in [55.0, 60.0, 70.0, 80.0, 90.0] {
         let l = lines(&render_narrow("aaa bbb ccc ! ( ddd ) eee", width));
         for line in &l {
             assert!(!line.starts_with('!') && !line.starts_with(')'), "{l:?}");
@@ -530,15 +530,13 @@ fn combining_marks_compose_or_attach() {
     assert!(r.iter().all(|x| x.text == "ệ"), "{r:?}");
     // Without a precomposed character, the mark is positioned on its base
     // by the font's anchors: above a capital with text rise.
-    let out = render("Q\u{303}");
+    let out = render("D\u{303}");
     let ops = String::from_utf8_lossy(&out.pages[0].ops).to_string();
     assert!(ops.contains(" Ts [") && ops.contains("] TJ 0 Ts ET"), "{ops}");
-    assert_eq!(run(&runs(&out, 0), "Q\u{303}").face, REGULAR);
-    // Over a capital, the font's contextual substitutions use a flatter
-    // tilde, which still copies as the combining tilde.
+    assert_eq!(run(&runs(&out, 0), "D\u{303}").face, REGULAR);
+    // The mark copies as the combining tilde.
     let tilde = Fonts::builtin().faces[REGULAR].glyph('\u{303}').unwrap();
-    assert!(!out.used[REGULAR].contains_key(&tilde));
-    assert!(out.used[REGULAR].values().any(|t| t == "\u{303}"));
+    assert_eq!(out.used[REGULAR].get(&tilde).map(String::as_str), Some("\u{303}"));
     assert!(out.warnings.is_empty(), "{:?}", out.warnings);
 }
 
@@ -685,7 +683,7 @@ fn arabic_is_joined_and_set_in_amiri() {
     let bold = r.iter().find(|x| name_of(&out, x) == "Amiri-Bold").unwrap();
     let isolated = out.fonts.faces[bold.face].glyph('ب').unwrap();
     assert!(!out.used[bold.face].contains_key(&isolated));
-    // Punctuation next to Arabic comes from Amiri, not Alegreya.
+    // Punctuation next to Arabic comes from Amiri, not Literata.
     let out = render("مرحبا.");
     let r = runs(&out, 0);
     assert!(r.iter().all(|x| name_of(&out, x) == "Amiri-Regular"), "{r:?}");
