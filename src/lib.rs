@@ -37,6 +37,9 @@ pub use layout::Options;
 pub struct Converted {
     pub pdf: Vec<u8>,
     pub warnings: Vec<String>,
+    /// The local files the document refers to, its images, whether or not
+    /// they could be read: the PDF changes if they do.
+    pub files: Vec<std::path::PathBuf>,
 }
 
 /// Convert Markdown source to a PDF document.
@@ -50,5 +53,9 @@ pub fn convert(markdown: &str, options: &Options) -> Converted {
     if let Err(why) = archival {
         warnings.push(format!("the PDF is not PDF/A, as {why}"));
     }
-    Converted { pdf, warnings }
+    Converted {
+        pdf,
+        warnings,
+        files: out.files,
+    }
 }

@@ -41,6 +41,7 @@ same, with either build.
 ```sh
 sundowner notes.md                 # writes notes.pdf
 sundowner *.md                     # one PDF per input
+sundowner --watch notes.md         # writes notes.pdf, and again on each change
 sundowner -o out.pdf < in.md       # stdin -> file
 cat in.md | sundowner > out.pdf    # stdin -> stdout
 ```
@@ -67,13 +68,51 @@ cat in.md | sundowner > out.pdf    # stdin -> stdout
     --no-images         Do not load image files
     --filters <FILE>    Commands that turn code blocks into images, such as
                         Mermaid diagrams, by language (see below)
--q, --quiet             Do not print warnings
+-w, --watch             Convert the inputs, then again whenever they or the
+                        files they use change, until interrupted (see below)
+-q, --quiet             Do not print warnings (or, with --watch, the PDFs
+                        written)
     --licenses          Show the licenses of sundowner and its bundled fonts
 ```
 
 Command-line options override the configuration file.
 
 Exit status: `0` on success, `1` if any input failed, `2` on usage errors.
+
+### Watching for changes
+
+With `--watch` (`-w`), sundowner converts its inputs and then keeps
+running, until it is interrupted (Ctrl-C), converting an input again
+whenever a file its PDF is made from changes:
+
+- the Markdown file;
+- the `.sundowner` file that applies to it, and the fonts that file
+  names; a `.sundowner` created nearer the document, which would apply
+  instead, counts as a change too;
+- the images the document shows, including ones that are not there yet;
+- the filters file given with `--filters`, for every input.
+
+Only the PDFs whose files changed are written again, and sundowner prints
+a line for each, unless `--quiet` is given. A PDF is replaced in one step
+(it is written to a temporary file, which is then renamed), so a viewer
+that reloads files when they change, such as Evince, Okular, Zathura,
+Skim or SumatraPDF, never sees half of one. If a conversion fails, say
+because a `.sundowner` has an error, the error is printed, the PDF is left
+as it was, and sundowner goes on watching: mending the file converts the
+input again.
+
+sundowner looks at the files four times a second. It polls, as it uses
+nothing beyond Rust's standard library, which does not offer the
+operating system's file notifications; looking at the size and time of
+the few files a document is made from costs next to nothing. Before it
+reads files that changed, it waits until they have stayed the same for a
+tenth of a second, so that it does not read a file an editor is still
+saving. Filters run again every time a document is converted.
+
+`--watch` needs input files and output files: it cannot read standard
+input or write to standard output. It watches the inputs it was given, so
+Markdown files created after it starts are not converted, even if a
+pattern such as `*.md` would match them now.
 
 ## Fonts and configuration
 
